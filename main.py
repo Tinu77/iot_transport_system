@@ -50,22 +50,26 @@ init_database()
 # ANALYTICS ENGINE (NEW)
 # =====================================================
 
-def compute_metrics(df):
+def compute_metrics(df, total_records):
     if df.empty:
         return {
             "avg_speed": 0,
             "avg_occupancy": 0,
             "congested_buses": 0,
             "slow_buses": 0,
-            "total_records": 0
+            "total_records": total_records
         }
 
     return {
         "avg_speed": round(df["speed_kmh"].mean(), 2),
         "avg_occupancy": round(df["occupancy"].mean(), 2),
-        "congested_buses": int(len(df[df["occupancy"] >= 40])),
-        "slow_buses": int(len(df[df["speed_kmh"] <= 20])),
-        "total_records": len(df)
+        "congested_buses": int(
+            (df["occupancy"] >= 40).sum()
+        ),
+        "slow_buses": int(
+            (df["speed_kmh"] <= 20).sum()
+        ),
+        "total_records": total_records
     }
 
 # =====================================================
@@ -200,6 +204,7 @@ def telemetry():
 
     return [dict(row) for row in rows]
 
+
 @app.get("/latest")
 def latest():
     conn = sqlite3.connect(DB_NAME)
@@ -209,9 +214,11 @@ def latest():
     cursor.execute("""
         SELECT *
         FROM telemetry
-        WHERE id IN (
+        WHERE datetime(timestamp) >= datetime('now', '-2 minutes')
+        AND id IN (
             SELECT MAX(id)
             FROM telemetry
+            WHERE datetime(timestamp) >= datetime('now', '-2 minutes')
             GROUP BY bus_id
         )
         ORDER BY bus_id
@@ -222,6 +229,7 @@ def latest():
 
     return [dict(row) for row in rows]
 
+
 # =====================================================
 # NEW: METRICS ENDPOINT (THESIS FEATURE)
 # =====================================================
@@ -229,10 +237,26 @@ def latest():
 @app.get("/metrics")
 def metrics():
     conn = sqlite3.connect(DB_NAME)
-    df = pd.read_sql("SELECT * FROM telemetry", conn)
+
+    total_records = conn.execute(
+        "SELECT COUNT(*) FROM telemetry"
+    ).fetchone()[0]
+
+    df = pd.read_sql("""
+        SELECT *
+        FROM telemetry
+        WHERE datetime(timestamp) >= datetime('now', '-2 minutes')
+        AND id IN (
+            SELECT MAX(id)
+            FROM telemetry
+            WHERE datetime(timestamp) >= datetime('now', '-2 minutes')
+            GROUP BY bus_id
+        )
+    """, conn)
+
     conn.close()
 
-    return compute_metrics(df)
+    return compute_metrics(df, total_records)
 
 # =====================================================
 # MAIN
